@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Project Notes</string>
+    <string name="shortcut_new_note_short">New Note</string>
+    <string name="shortcut_new_note_long">Create New Note</string>
+    <string name="shortcut_new_checklist_short">Checklist</string>
+    <string name="shortcut_new_checklist_long">New Checklist</string>
+    <string name="shortcut_new_audio_short">Voice Memo</string>
+    <string name="shortcut_new_audio_long">Record Voice Memo</string>
+    <string name="shortcut_daily_note_short">Daily Log</string>
+    <string name="shortcut_daily_note_long">Today\'s Daily Note</string>
+</resources>

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_note"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_note_short"
+        android:shortcutLongLabel="@string/shortcut_new_note_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.projectnotes.project_notes"
+            android:targetClass="com.projectnotes.project_notes.MainActivity">
+            <extra android:name="action" android:value="new_note" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_checklist"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_checklist_short"
+        android:shortcutLongLabel="@string/shortcut_new_checklist_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.projectnotes.project_notes"
+            android:targetClass="com.projectnotes.project_notes.MainActivity">
+            <extra android:name="action" android:value="new_checklist" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_audio"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_audio_short"
+        android:shortcutLongLabel="@string/shortcut_new_audio_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.projectnotes.project_notes"
+            android:targetClass="com.projectnotes.project_notes.MainActivity">
+            <extra android:name="action" android:value="new_audio" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="daily_note"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_daily_note_short"
+        android:shortcutLongLabel="@string/shortcut_daily_note_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.projectnotes.project_notes"
+            android:targetClass="com.projectnotes.project_notes.MainActivity">
+            <extra android:name="action" android:value="daily_note" />
+        </intent>
+    </shortcut>
+</shortcuts>
