@@ -1476,13 +1476,17 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
   }
 
   Future<void> _scheduleReminder() async {
+    final messenger = ScaffoldMessenger.of(context);
     final granted = await NotificationService.instance
         .requestPermissionWithRationale(context: context);
-    if (!granted && mounted) {
+    if (!mounted) return;
+
+    if (!granted) {
       final enabled = await NotificationService.instance
           .areNotificationsEnabled();
-      if (mounted && !enabled) {
-        ScaffoldMessenger.of(context).showSnackBar(
+      if (!mounted) return;
+      if (!enabled) {
+        messenger.showSnackBar(
           const SnackBar(
             content: Text(
               'Notifications are disabled in device settings. Reminders may not alert.',
@@ -1509,6 +1513,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
     );
     if (pickedTime == null || !mounted) return;
 
+    final formattedTime = pickedTime.format(context);
     final scheduledDateTime = DateTime(
       pickedDate.year,
       pickedDate.month,
@@ -1540,16 +1545,15 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
       noteSnippet: noteSnippet,
     );
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Reminder set for ${DateFormatter.formatDate(scheduledDateTime)} at ${pickedTime.format(context)}',
-          ),
-          behavior: SnackBarBehavior.floating,
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          'Reminder set for ${DateFormatter.formatDate(scheduledDateTime)} at $formattedTime',
         ),
-      );
-    }
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   void _showFontSizeDialog() {
