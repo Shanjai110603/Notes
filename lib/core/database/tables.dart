@@ -1,6 +1,6 @@
 /// Database schema table and column name definitions.
 class Tables {
-  static const int currentVersion = 1;
+  static const int currentVersion = 2;
 
   // Table names
   static const String notes = 'notes';
@@ -100,6 +100,7 @@ class Tables {
       file_path TEXT NOT NULL,
       file_size INTEGER NOT NULL,
       mime_type TEXT NOT NULL,
+      duration_ms INTEGER,
       created_at INTEGER NOT NULL,
       FOREIGN KEY (note_id) REFERENCES $notes (id) ON DELETE CASCADE
     );

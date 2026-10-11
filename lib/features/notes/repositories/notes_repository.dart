@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/database/tables.dart';
+import '../../../core/notifications/notification_service.dart';
 import '../../../core/storage/attachment_storage.dart';
 import '../../../core/storage/preferences_service.dart';
 import '../models/note_model.dart';
@@ -173,19 +174,20 @@ class NotesRepository {
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
+
+      // Update FTS5 index within transaction
+      await _dbManager.syncNoteToFts(
+        executor: txn,
+        noteId: note.id,
+        title: note.title,
+        content: note.content,
+        isTrashed: note.isTrashed,
+        isVault: note.isVault,
+      );
+
+      // Sync note links (backlinks) within transaction
+      await syncNoteLinks(note.id, note.content, executor: txn);
     });
-
-    // Update FTS5 index
-    await _dbManager.syncNoteToFts(
-      noteId: note.id,
-      title: note.title,
-      content: note.content,
-      isTrashed: note.isTrashed,
-      isVault: note.isVault,
-    );
-
-    // Sync note links (backlinks)
-    await syncNoteLinks(note.id, note.content);
 
     return note;
   }
@@ -196,17 +198,26 @@ class NotesRepository {
     bool saveRevisionSnapshot = true,
   }) async {
     final db = await _db;
-    final existing = await getNoteById(note.id);
-
-    if (existing != null && saveRevisionSnapshot && !note.isVault) {
-      if (existing.title != note.title || existing.content != note.content) {
-        await saveRevision(note.id, existing.title, existing.content);
-      }
-    }
-
     final updated = note.copyWith(updatedAt: DateTime.now());
 
     await db.transaction((txn) async {
+      if (saveRevisionSnapshot && !note.isVault) {
+        final existingRows = await txn.query(
+          Tables.notes,
+          columns: ['title', 'content'],
+          where: 'id = ?',
+          whereArgs: [note.id],
+          limit: 1,
+        );
+        if (existingRows.isNotEmpty) {
+          final oldTitle = existingRows.first['title'] as String? ?? '';
+          final oldContent = existingRows.first['content'] as String? ?? '';
+          if (oldTitle != note.title || oldContent != note.content) {
+            await saveRevision(note.id, oldTitle, oldContent, executor: txn);
+          }
+        }
+      }
+
       await txn.update(
         Tables.notes,
         updated.toMap(),
@@ -238,19 +249,20 @@ class NotesRepository {
           await txn.insert(Tables.checklistItems, item.toMap());
         }
       }
+
+      // Sync FTS within transaction
+      await _dbManager.syncNoteToFts(
+        executor: txn,
+        noteId: updated.id,
+        title: updated.title,
+        content: updated.content,
+        isTrashed: updated.isTrashed,
+        isVault: updated.isVault,
+      );
+
+      // Sync note links within transaction
+      await syncNoteLinks(updated.id, updated.content, executor: txn);
     });
-
-    // Sync FTS
-    await _dbManager.syncNoteToFts(
-      noteId: updated.id,
-      title: updated.title,
-      content: updated.content,
-      isTrashed: updated.isTrashed,
-      isVault: updated.isVault,
-    );
-
-    // Sync note links
-    await syncNoteLinks(updated.id, updated.content);
 
     return updated;
   }
@@ -269,6 +281,11 @@ class NotesRepository {
       where: 'id = ?',
       whereArgs: [id],
     );
+
+    // Cancel active reminders
+    try {
+      await NotificationService.instance.cancelRemindersForNote(id);
+    } catch (_) {}
 
     // Remove from active FTS index
     final note = await getNoteById(id);
@@ -312,6 +329,10 @@ class NotesRepository {
   /// Permanently removes a note and physically deletes its attachments.
   Future<void> permanentlyDeleteNote(String id) async {
     final db = await _db;
+    try {
+      await NotificationService.instance.cancelRemindersForNote(id);
+    } catch (_) {}
+
     // Retrieve attachments to delete files from disk
     final attachments = await _getAttachmentsForNote(db, id);
     for (final att in attachments) {
@@ -321,6 +342,61 @@ class NotesRepository {
     await db.transaction((txn) async {
       await txn.delete(Tables.notes, where: 'id = ?', whereArgs: [id]);
       await txn.delete(Tables.notesFts, where: 'note_id = ?', whereArgs: [id]);
+      await txn.delete(Tables.reminders, where: 'note_id = ?', whereArgs: [id]);
+      await txn.delete(
+        Tables.noteRevisions,
+        where: 'note_id = ?',
+        whereArgs: [id],
+      );
+      await txn.delete(
+        Tables.noteLinks,
+        where: 'source_note_id = ? OR target_note_id = ?',
+        whereArgs: [id, id],
+      );
+    });
+  }
+
+  /// When a note is moved into the vault:
+  /// Cleans up plaintext traces: deletes revisions, removes reminders and cancels notifications,
+  /// deletes attachments and files, and purges from FTS and links.
+  Future<void> cleanUpForVault(String noteId) async {
+    final db = await _db;
+    try {
+      await NotificationService.instance.cancelRemindersForNote(noteId);
+    } catch (_) {}
+
+    // Delete attachment files from storage
+    final attachments = await _getAttachmentsForNote(db, noteId);
+    for (final att in attachments) {
+      await _attachmentStorage.deleteFile(att.filePath);
+    }
+
+    await db.transaction((txn) async {
+      await txn.delete(
+        Tables.reminders,
+        where: 'note_id = ?',
+        whereArgs: [noteId],
+      );
+      await txn.delete(
+        Tables.noteRevisions,
+        where: 'note_id = ?',
+        whereArgs: [noteId],
+      );
+      await txn.delete(
+        Tables.noteLinks,
+        where: 'source_note_id = ? OR target_note_id = ?',
+        whereArgs: [noteId, noteId],
+      );
+      await txn.delete(
+        Tables.attachments,
+        where: 'note_id = ?',
+        whereArgs: [noteId],
+      );
+      await txn.delete(
+        Tables.notesFts,
+        where: 'note_id = ?',
+        whereArgs: [noteId],
+      );
     });
   }
 
@@ -549,9 +625,14 @@ class NotesRepository {
   }
 
   // --- REVISION HISTORY ---
-  Future<void> saveRevision(String noteId, String title, String content) async {
+  Future<void> saveRevision(
+    String noteId,
+    String title,
+    String content, {
+    DatabaseExecutor? executor,
+  }) async {
     if (title.isEmpty && content.isEmpty) return;
-    final db = await _db;
+    final db = executor ?? await _db;
     final rev = NoteRevisionModel(
       id: const Uuid().v4(),
       noteId: noteId,
@@ -596,8 +677,12 @@ class NotesRepository {
 
   // --- BIDIRECTIONAL NOTE LINKS & BACKLINKS ---
   /// Syncs internal links formatted as [[Title]] or [[noteId|Title]] from note text.
-  Future<void> syncNoteLinks(String sourceNoteId, String content) async {
-    final db = await _db;
+  Future<void> syncNoteLinks(
+    String sourceNoteId,
+    String content, {
+    DatabaseExecutor? executor,
+  }) async {
+    final db = executor ?? await _db;
     await db.delete(
       Tables.noteLinks,
       where: 'source_note_id = ?',

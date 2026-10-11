@@ -29,6 +29,22 @@ class RemindersRepository {
     );
   }
 
+  /// Retrieves overdue reminders for active (non-trashed) notes.
+  Future<List<Map<String, dynamic>>> getOverdueReminders() async {
+    final db = await _db;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return await db.rawQuery(
+      '''
+      SELECT r.*, n.title as note_title
+      FROM ${Tables.reminders} r
+      INNER JOIN ${Tables.notes} n ON r.note_id = n.id
+      WHERE n.is_trashed = 0 AND r.is_completed = 0 AND r.reminder_time < ?
+      ORDER BY r.reminder_time DESC
+    ''',
+      [now],
+    );
+  }
+
   /// Retrieves reminders for a specific note.
   Future<List<ReminderModel>> getRemindersForNote(String noteId) async {
     final db = await _db;

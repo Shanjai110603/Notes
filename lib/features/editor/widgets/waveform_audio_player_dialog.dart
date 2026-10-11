@@ -1,14 +1,15 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../../core/utilities/date_formatter.dart';
 import '../../notes/models/attachment_model.dart';
 
-/// Interactive, seekable waveform audio player dialog for voice memos.
-/// Provides real-time playback simulation, scrubbable soundwave bars,
-/// playback speed adjustment, skip forward/backward, and export.
+/// Interactive, seekable waveform audio player dialog backed by just_audio and audio_session.
+/// Supports real play, pause, seek, speed modulation, and native audio focus management.
 class WaveformAudioPlayerDialog extends StatefulWidget {
   final AttachmentModel attachment;
   final File file;
@@ -37,143 +38,165 @@ class WaveformAudioPlayerDialog extends StatefulWidget {
 }
 
 class _WaveformAudioPlayerDialogState extends State<WaveformAudioPlayerDialog> {
+  late final AudioPlayer _player;
   bool _isPlaying = false;
-  double _currentPositionSeconds = 0.0;
-  double _totalDurationSeconds = 30.0;
+  Duration _currentPosition = Duration.zero;
+  Duration _totalDuration = const Duration(seconds: 1);
   double _playbackSpeed = 1.0;
-  Timer? _playbackTimer;
+  bool _isLoading = true;
+  String? _errorMessage;
 
-  // 36 simulated waveform frequency amplitudes
+  StreamSubscription<PlayerState>? _playerStateSub;
+  StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<Duration?>? _durationSub;
+
+  // 36 seekable waveform bars
   late final List<double> _waveBars;
 
   @override
   void initState() {
     super.initState();
-    // Parse duration from filename e.g. "Voice Memo (15s)" if available, else derive from size
-    final match = RegExp(r'\((\d+)s\)').firstMatch(widget.attachment.filename);
-    if (match != null) {
-      _totalDurationSeconds = double.tryParse(match.group(1) ?? '30') ?? 30.0;
-    } else {
-      // Estimate 1 second per 4KB as voice audio approximation, min 5s
-      final est = (widget.attachment.fileSize / 4096).clamp(5.0, 300.0);
-      _totalDurationSeconds = est.toDouble();
-    }
-
-    // Seed deterministic waveform bars based on file size and name
-    final rng = Random(widget.attachment.filename.hashCode);
+    // Deterministic bar heights based on file length / hash
+    final rng = Random(widget.file.path.hashCode);
     _waveBars = List.generate(36, (i) {
-      final base = 0.2 + (sin(i * 0.4).abs() * 0.4);
-      return (base + rng.nextDouble() * 0.4).clamp(0.15, 1.0);
+      final base = 0.2 + (sin(i * 0.4).abs() * 0.45);
+      return (base + rng.nextDouble() * 0.35).clamp(0.15, 1.0);
     });
+
+    _initAudio();
+  }
+
+  Future<void> _initAudio() async {
+    _player = AudioPlayer();
+
+    try {
+      // 1. Configure audio session for speech playback
+      final session = await AudioSession.instance;
+      await session.configure(const AudioSessionConfiguration.speech());
+
+      // 2. Set file path
+      final initialDuration = await _player.setFilePath(widget.file.path);
+
+      if (initialDuration != null) {
+        _totalDuration = initialDuration;
+      } else if (widget.attachment.durationMs != null &&
+          widget.attachment.durationMs! > 0) {
+        _totalDuration = Duration(milliseconds: widget.attachment.durationMs!);
+      }
+
+      // 3. Listen to state
+      _playerStateSub = _player.playerStateStream.listen((state) {
+        if (!mounted) return;
+        setState(() {
+          _isPlaying = state.playing;
+          if (state.processingState == ProcessingState.completed) {
+            _player.seek(Duration.zero);
+            _player.pause();
+          }
+        });
+      });
+
+      _positionSub = _player.positionStream.listen((pos) {
+        if (mounted) setState(() => _currentPosition = pos);
+      });
+
+      _durationSub = _player.durationStream.listen((dur) {
+        if (dur != null && dur > Duration.zero && mounted) {
+          setState(() => _totalDuration = dur);
+        }
+      });
+
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Could not load audio file: $e';
+        });
+      }
+    }
   }
 
   @override
   void dispose() {
-    _playbackTimer?.cancel();
+    _playerStateSub?.cancel();
+    _positionSub?.cancel();
+    _durationSub?.cancel();
+    _player.dispose();
     super.dispose();
   }
 
-  void _togglePlayPause() {
-    setState(() {
-      _isPlaying = !_isPlaying;
-    });
-
+  void _togglePlayPause() async {
     if (_isPlaying) {
-      if (_currentPositionSeconds >= _totalDurationSeconds) {
-        _currentPositionSeconds = 0.0;
-      }
-      _startPlaybackTimer();
+      await _player.pause();
     } else {
-      _playbackTimer?.cancel();
-    }
-  }
-
-  void _startPlaybackTimer() {
-    _playbackTimer?.cancel();
-    const intervalMs = 50;
-    _playbackTimer = Timer.periodic(const Duration(milliseconds: intervalMs), (
-      timer,
-    ) {
-      if (!mounted) {
-        timer.cancel();
-        return;
+      if (_currentPosition >= _totalDuration) {
+        await _player.seek(Duration.zero);
       }
-
-      setState(() {
-        _currentPositionSeconds += (intervalMs / 1000.0) * _playbackSpeed;
-        if (_currentPositionSeconds >= _totalDurationSeconds) {
-          _currentPositionSeconds = _totalDurationSeconds;
-          _isPlaying = false;
-          timer.cancel();
-        }
-      });
-    });
-  }
-
-  void _seekTo(double targetSeconds) {
-    setState(() {
-      _currentPositionSeconds = targetSeconds.clamp(0.0, _totalDurationSeconds);
-    });
-    if (_isPlaying) {
-      _startPlaybackTimer();
+      await _player.play();
     }
   }
 
-  void _skipSeconds(double delta) {
-    _seekTo(_currentPositionSeconds + delta);
+  void _seekToFraction(double fraction) async {
+    final targetMs = (_totalDuration.inMilliseconds * fraction.clamp(0.0, 1.0))
+        .toInt();
+    await _player.seek(Duration(milliseconds: targetMs));
   }
 
-  void _cycleSpeed() {
-    setState(() {
-      if (_playbackSpeed == 1.0) {
-        _playbackSpeed = 1.25;
-      } else if (_playbackSpeed == 1.25) {
-        _playbackSpeed = 1.5;
-      } else if (_playbackSpeed == 1.5) {
-        _playbackSpeed = 2.0;
-      } else {
-        _playbackSpeed = 1.0;
-      }
-    });
-    if (_isPlaying) {
-      _startPlaybackTimer();
-    }
+  void _skipSeconds(int seconds) async {
+    final newMs = (_currentPosition.inMilliseconds + (seconds * 1000)).clamp(
+      0,
+      _totalDuration.inMilliseconds,
+    );
+    await _player.seek(Duration(milliseconds: newMs));
   }
 
-  String _formatDuration(double seconds) {
-    final s = seconds.toInt();
-    final m = s ~/ 60;
-    final remS = s % 60;
-    return '$m:${remS.toString().padLeft(2, '0')}';
+  void _cyclePlaybackSpeed() async {
+    final speeds = [1.0, 1.25, 1.5, 2.0];
+    final currentIdx = speeds.indexOf(_playbackSpeed);
+    final nextIdx = (currentIdx + 1) % speeds.length;
+    final nextSpeed = speeds[nextIdx];
+
+    setState(() => _playbackSpeed = nextSpeed);
+    await _player.setSpeed(nextSpeed);
+  }
+
+  String _formatDuration(Duration d) {
+    final m = d.inMinutes;
+    final s = d.inSeconds % 60;
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final progressFraction = _totalDurationSeconds > 0
-        ? (_currentPositionSeconds / _totalDurationSeconds).clamp(0.0, 1.0)
-        : 0.0;
+    final totalSec = max(1, _totalDuration.inSeconds);
+    final progressFraction = (_currentPosition.inSeconds / totalSec).clamp(
+      0.0,
+      1.0,
+    );
 
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
       child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Title & Attachment Metadata
             Row(
               children: [
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: Colors.red.withAlpha(25),
+                    color: theme.colorScheme.primary.withAlpha(30),
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: const Icon(
-                    Icons.mic_rounded,
-                    color: Colors.red,
+                  child: Icon(
+                    Icons.audiotrack_rounded,
+                    color: theme.colorScheme.primary,
                     size: 24,
                   ),
                 ),
@@ -184,16 +207,20 @@ class _WaveformAudioPlayerDialogState extends State<WaveformAudioPlayerDialog> {
                     children: [
                       Text(
                         widget.attachment.filename,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium?.copyWith(
+                        style: const TextStyle(
+                          fontSize: 16,
                           fontWeight: FontWeight.bold,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Recorded ${DateFormatter.formatNoteDate(widget.attachment.createdAt)}',
-                        style: theme.textTheme.bodySmall?.copyWith(
+                        DateFormatter.formatFileSize(
+                          widget.attachment.fileSize,
+                        ),
+                        style: TextStyle(
+                          fontSize: 12,
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
                       ),
@@ -201,174 +228,7 @@ class _WaveformAudioPlayerDialogState extends State<WaveformAudioPlayerDialog> {
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close_rounded),
-                  tooltip: 'Close',
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-
-            // Interactive Seekable Waveform
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onHorizontalDragUpdate: (details) {
-                final box = context.findRenderObject() as RenderBox?;
-                if (box != null) {
-                  final width = box.size.width - 48;
-                  final localX = details.localPosition.dx.clamp(0.0, width);
-                  final fraction = localX / width;
-                  _seekTo(fraction * _totalDurationSeconds);
-                }
-              },
-              onTapDown: (details) {
-                final box = context.findRenderObject() as RenderBox?;
-                if (box != null) {
-                  final width = box.size.width - 48;
-                  final localX = details.localPosition.dx.clamp(0.0, width);
-                  final fraction = localX / width;
-                  _seekTo(fraction * _totalDurationSeconds);
-                }
-              },
-              child: Container(
-                height: 72,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest.withAlpha(
-                    90,
-                  ),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: theme.colorScheme.outline.withAlpha(35),
-                  ),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: List.generate(_waveBars.length, (i) {
-                    final barFraction = (i + 1) / _waveBars.length;
-                    final isPlayed = barFraction <= progressFraction;
-                    final barHeight = 12.0 + (_waveBars[i] * 44.0);
-
-                    return Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 1.5),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 80),
-                          height: barHeight,
-                          decoration: BoxDecoration(
-                            color: isPlayed
-                                ? theme.colorScheme.primary
-                                : theme.colorScheme.onSurfaceVariant.withAlpha(
-                                    70,
-                                  ),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                        ),
-                      ),
-                    );
-                  }),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-
-            // Timestamps: Elapsed & Remaining
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  _formatDuration(_currentPositionSeconds),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                Text(
-                  '-${_formatDuration((_totalDurationSeconds - _currentPositionSeconds).clamp(0.0, _totalDurationSeconds))}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-
-            // Playback Controls Row: Speed, Skip Back, Play/Pause, Skip Forward, Share
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                // Speed multiplier chip
-                TextButton(
-                  onPressed: _cycleSpeed,
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(
-                        color: theme.colorScheme.outline.withAlpha(50),
-                      ),
-                    ),
-                  ),
-                  child: Text(
-                    '${_playbackSpeed}x',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: theme.colorScheme.primary,
-                    ),
-                  ),
-                ),
-
-                // Replay 5s
-                IconButton(
-                  icon: const Icon(Icons.replay_5_rounded, size: 28),
-                  tooltip: 'Rewind 5s',
-                  onPressed: () => _skipSeconds(-5.0),
-                ),
-
-                // Main Play/Pause Button
-                Container(
-                  width: 58,
-                  height: 58,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primary,
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: theme.colorScheme.primary.withAlpha(80),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: IconButton(
-                    icon: Icon(
-                      _isPlaying
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
-                      color: theme.colorScheme.onPrimary,
-                      size: 34,
-                    ),
-                    onPressed: _togglePlayPause,
-                  ),
-                ),
-
-                // Forward 5s
-                IconButton(
-                  icon: const Icon(Icons.forward_5_rounded, size: 28),
-                  tooltip: 'Forward 5s',
-                  onPressed: () => _skipSeconds(5.0),
-                ),
-
-                // Share audio file
-                IconButton(
-                  icon: const Icon(Icons.share_outlined, size: 24),
+                  icon: const Icon(Icons.share_outlined),
                   tooltip: 'Share Audio',
                   onPressed: () {
                     SharePlus.instance.share(
@@ -379,8 +239,148 @@ class _WaveformAudioPlayerDialogState extends State<WaveformAudioPlayerDialog> {
                     );
                   },
                 ),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded),
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
               ],
             ),
+            const SizedBox(height: 24),
+            if (_isLoading) ...[
+              const Center(child: CircularProgressIndicator()),
+              const SizedBox(height: 16),
+            ] else if (_errorMessage != null) ...[
+              Center(
+                child: Text(
+                  _errorMessage!,
+                  style: const TextStyle(color: Colors.red),
+                ),
+              ),
+              const SizedBox(height: 16),
+            ] else ...[
+              // Seekable Waveform Visualizer
+              GestureDetector(
+                onTapDown: (details) {
+                  final box = context.findRenderObject() as RenderBox?;
+                  if (box != null) {
+                    final localX = details.localPosition.dx;
+                    final totalWidth = box.size.width - 48;
+                    if (totalWidth > 0) {
+                      _seekToFraction(localX / totalWidth);
+                    }
+                  }
+                },
+                child: Container(
+                  height: 80,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: List.generate(_waveBars.length, (idx) {
+                      final barFraction = idx / _waveBars.length;
+                      final isPlayed = barFraction <= progressFraction;
+                      return GestureDetector(
+                        onTap: () => _seekToFraction(barFraction),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 100),
+                          width: 4.5,
+                          height: 60 * _waveBars[idx],
+                          decoration: BoxDecoration(
+                            color: isPlayed
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.onSurfaceVariant.withAlpha(
+                                    70,
+                                  ),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              // Timestamps
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    _formatDuration(_currentPosition),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: theme.colorScheme.primary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  Text(
+                    _formatDuration(_totalDuration),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              // Controls Row
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  TextButton(
+                    onPressed: _cyclePlaybackSpeed,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(48, 36),
+                    ),
+                    child: Text(
+                      '${_playbackSpeed}x',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.replay_10_rounded),
+                    tooltip: 'Back 10s',
+                    iconSize: 28,
+                    onPressed: () => _skipSeconds(-10),
+                  ),
+                  IconButton.filled(
+                    icon: Icon(
+                      _isPlaying
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                    ),
+                    iconSize: 36,
+                    padding: const EdgeInsets.all(16),
+                    onPressed: _togglePlayPause,
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.forward_10_rounded),
+                    tooltip: 'Forward 10s',
+                    iconSize: 28,
+                    onPressed: () => _skipSeconds(10),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.stop_rounded),
+                    tooltip: 'Stop',
+                    iconSize: 26,
+                    onPressed: () async {
+                      await _player.stop();
+                      await _player.seek(Duration.zero);
+                    },
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),

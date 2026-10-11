@@ -162,6 +162,9 @@ class VaultService {
     _isDecoyActive = false;
   }
 
+  /// Alias for lock() to lock vault immediately.
+  void lockVault() => lock();
+
   /// Checks if auto-lock timeout has elapsed.
   void checkAutoLock() {
     if (_lastUnlockedAt == null) return;

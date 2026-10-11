@@ -23,6 +23,7 @@ class AttachmentsRepository {
     required String filePath,
     required String filename,
     required String mimeType,
+    int? durationMs,
   }) async {
     final file = File(filePath);
     final fileSize = await file.length();
@@ -35,6 +36,7 @@ class AttachmentsRepository {
       filePath: storedRelativePath,
       fileSize: fileSize,
       mimeType: mimeType,
+      durationMs: durationMs,
       createdAt: DateTime.now(),
     );
 

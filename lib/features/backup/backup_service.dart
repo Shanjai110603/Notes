@@ -139,6 +139,53 @@ class BackupService {
     }
   }
 
+  static const int maxArchiveSizeBytes = 500 * 1024 * 1024; // 500 MB
+  static const int maxArchiveEntries = 10000;
+
+  void _validateArchiveEntryName(String name) {
+    if (name.contains('..') ||
+        name.startsWith('/') ||
+        name.startsWith('\\') ||
+        p.isAbsolute(name)) {
+      throw BackupException(
+        'Malicious archive entry rejected (path traversal prohibited): $name',
+      );
+    }
+  }
+
+  void _validateTableRecord(String tableName, Map<dynamic, dynamic> row) {
+    if (row['id'] is! String || (row['id'] as String).isEmpty) {
+      throw BackupException(
+        'Invalid $tableName record: id must be a non-empty string',
+      );
+    }
+    if (tableName == Tables.attachments) {
+      final filePath = row['file_path'];
+      if (filePath is! String ||
+          filePath.contains('..') ||
+          filePath.startsWith('/') ||
+          filePath.startsWith('\\') ||
+          p.isAbsolute(filePath)) {
+        throw const BackupException(
+          'Malicious attachment record: file_path contains path traversal or absolute path.',
+        );
+      }
+      if (row['filename'] is! String ||
+          row['mime_type'] is! String ||
+          row['file_size'] is! int ||
+          row['created_at'] is! int) {
+        throw const BackupException('Invalid attachment record format.');
+      }
+    } else if (tableName == Tables.notes) {
+      if (row['title'] is! String ||
+          row['content'] is! String ||
+          row['created_at'] is! int ||
+          row['updated_at'] is! int) {
+        throw const BackupException('Invalid note record format.');
+      }
+    }
+  }
+
   /// Restores a library from a backup ZIP file after verifying SHA-256 integrity and optional decryption.
   Future<Map<String, int>> restoreBackup(
     String zipPath, {
@@ -149,8 +196,26 @@ class BackupService {
       throw BackupException('Backup file not found at: $zipPath');
     }
 
+    final fileLength = await zipFile.length();
+    if (fileLength > maxArchiveSizeBytes) {
+      throw const BackupException(
+        'Backup archive exceeds maximum allowable size (500 MB).',
+      );
+    }
+
     final zipBytes = await zipFile.readAsBytes();
     final archive = ZipDecoder().decodeBytes(zipBytes);
+
+    if (archive.files.length > maxArchiveEntries) {
+      throw const BackupException(
+        'Backup archive contains too many entries (exceeds 10,000 files).',
+      );
+    }
+
+    // Validate all file entry names to prevent Zip Slip attacks
+    for (final file in archive.files) {
+      _validateArchiveEntryName(file.name);
+    }
 
     // Locate manifest and data file
     final manifestFile = archive.findFile('manifest.json');
@@ -210,6 +275,21 @@ class BackupService {
     }
 
     final dataJson = jsonDecode(decodedJsonString) as Map<String, dynamic>;
+
+    // Validate structured records
+    for (final f in (dataJson['folders'] as List<dynamic>? ?? [])) {
+      if (f is! Map) throw const BackupException('Invalid folder format.');
+      _validateTableRecord(Tables.folders, f);
+    }
+    for (final n in (dataJson['notes'] as List<dynamic>? ?? [])) {
+      if (n is! Map) throw const BackupException('Invalid note format.');
+      _validateTableRecord(Tables.notes, n);
+    }
+    for (final a in (dataJson['attachments'] as List<dynamic>? ?? [])) {
+      if (a is! Map) throw const BackupException('Invalid attachment format.');
+      _validateTableRecord(Tables.attachments, a);
+    }
+
     final db = await _dbManager.database;
 
     // Transactional restore
@@ -297,11 +377,22 @@ class BackupService {
 
     // Extract physical attachment files
     int restoredAttachmentsCount = 0;
+    final attachmentsDir = await _attachmentStorage.attachmentsDirectory;
+    final canonicalAttachmentsRoot = p.canonicalize(attachmentsDir.path);
+
     for (final file in archive.files) {
       if (file.name.startsWith('attachments/') && file.isFile) {
         final relativePath = file.name.substring('attachments/'.length);
         if (relativePath.isNotEmpty) {
+          _validateArchiveEntryName(relativePath);
           final targetFile = await _attachmentStorage.getFile(relativePath);
+          final canonicalTarget = p.canonicalize(targetFile.path);
+          if (!p.isWithin(canonicalAttachmentsRoot, canonicalTarget) &&
+              canonicalTarget != canonicalAttachmentsRoot) {
+            throw BackupException(
+              'Attachment resolves outside safe storage directory: ${file.name}',
+            );
+          }
           await targetFile.parent.create(recursive: true);
           await targetFile.writeAsBytes(file.content as List<int>);
           restoredAttachmentsCount++;

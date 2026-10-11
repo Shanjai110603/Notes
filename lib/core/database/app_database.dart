@@ -8,13 +8,23 @@ import 'tables.dart';
 /// Database Manager with support for foreign keys, FTS5 full-text indexing,
 /// and offline-first persistence.
 class AppDatabase {
-  static final AppDatabase instance = AppDatabase._internal();
+  static AppDatabase instance = AppDatabase._internal();
   Database? _db;
 
   AppDatabase._internal();
 
   /// Testing constructor for in-memory or custom database instances.
   AppDatabase.forTest(Database testDb) : _db = testDb;
+
+  /// Sets custom test database instance.
+  static void setTestInstance(AppDatabase testInstance) {
+    instance = testInstance;
+  }
+
+  /// Resets instance back to default.
+  static void resetInstance() {
+    instance = AppDatabase._internal();
+  }
 
   Future<Database> get database async {
     if (_db != null && _db!.isOpen) return _db!;
@@ -58,6 +68,7 @@ class AppDatabase {
   /// Synchronize a note's content into the SQLite FTS search index.
   /// Vault notes and trashed notes are excluded from plaintext on-disk FTS.
   Future<void> syncNoteToFts({
+    DatabaseExecutor? executor,
     required String noteId,
     required String title,
     required String content,
@@ -65,7 +76,7 @@ class AppDatabase {
     required bool isVault,
   }) async {
     try {
-      final db = await database;
+      final db = executor ?? await database;
       // Remove existing FTS entry first
       await db.delete(
         Tables.notesFts,

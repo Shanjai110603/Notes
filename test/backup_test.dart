@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:project_notes/core/database/app_database.dart';
@@ -157,6 +159,55 @@ void main() {
         expect(
           restoredNotes.any((n) => n.title.contains('Quarterly Planning')),
           isTrue,
+        );
+
+        await targetDb.close();
+      },
+    );
+
+    test(
+      'Rejects malicious archive with path traversal entry (Zip Slip)',
+      () async {
+        final maliciousArchive = Archive();
+        final manifestContent = jsonEncode({
+          'format_version': 1,
+          'app_version': '1.0.0',
+          'created_at': DateTime.now().toIso8601String(),
+          'checksum_sha256': 'dummy',
+          'is_encrypted': false,
+        });
+        maliciousArchive.addFile(
+          ArchiveFile(
+            'manifest.json',
+            manifestContent.length,
+            utf8.encode(manifestContent),
+          ),
+        );
+        maliciousArchive.addFile(
+          ArchiveFile(
+            'attachments/../../../../evil.sh',
+            10,
+            utf8.encode('echo evil'),
+          ),
+        );
+        final encodedZip = ZipEncoder().encode(maliciousArchive);
+
+        final maliciousZipPath = '${tempDir.path}/malicious_zipslip.zip';
+        await File(maliciousZipPath).writeAsBytes(encodedZip!);
+
+        final targetDb = await openDatabase(
+          inMemoryDatabasePath,
+          version: Tables.currentVersion,
+          onConfigure: (db) async =>
+              await db.execute('PRAGMA foreign_keys = ON;'),
+          onCreate: DatabaseMigrations.onCreate,
+        );
+        final targetAppDb = AppDatabase.forTest(targetDb);
+        final targetBackupService = BackupService(dbManager: targetAppDb);
+
+        expect(
+          () => targetBackupService.restoreBackup(maliciousZipPath),
+          throwsA(isA<BackupException>()),
         );
 
         await targetDb.close();

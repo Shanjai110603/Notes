@@ -268,5 +268,78 @@ void main() {
         expect(dailyNotes.length, equals(1));
       },
     );
+
+    test(
+      'Database migration from v1 to v2 adds duration_ms and preserves data',
+      () async {
+        const testDbPath = 'migration_v1_to_v2_test.db';
+        await databaseFactory.deleteDatabase(testDbPath);
+        // 1. Create a simulated v1 database with v1 schema (without duration_ms)
+        final v1Db = await openDatabase(
+          testDbPath,
+          version: 1,
+          onCreate: (db, version) async {
+            await db.execute('''
+            CREATE TABLE attachments (
+              id TEXT PRIMARY KEY,
+              note_id TEXT NOT NULL,
+              filename TEXT NOT NULL,
+              file_path TEXT NOT NULL,
+              file_size INTEGER NOT NULL,
+              mime_type TEXT NOT NULL,
+              created_at INTEGER NOT NULL
+            );
+          ''');
+            await db.insert('attachments', {
+              'id': 'att-v1',
+              'note_id': 'note-v1',
+              'filename': 'voice_memo.m4a',
+              'file_path': 'attachments/voice_memo.m4a',
+              'file_size': 10240,
+              'mime_type': 'audio/mp4',
+              'created_at': 1770000000000,
+            });
+          },
+        );
+
+        final beforeUpgrade = await v1Db.query(
+          'attachments',
+          where: 'id = ?',
+          whereArgs: ['att-v1'],
+        );
+        expect(beforeUpgrade.first['filename'], equals('voice_memo.m4a'));
+        expect(beforeUpgrade.first.containsKey('duration_ms'), isFalse);
+
+        // 2. Perform upgrade from v1 to v2
+        await DatabaseMigrations.onUpgrade(v1Db, 1, 2);
+
+        // 3. Verify upgraded v2 table contains duration_ms and existing row is preserved
+        final afterUpgrade = await v1Db.query(
+          'attachments',
+          where: 'id = ?',
+          whereArgs: ['att-v1'],
+        );
+        expect(afterUpgrade.first['filename'], equals('voice_memo.m4a'));
+        expect(afterUpgrade.first.containsKey('duration_ms'), isTrue);
+        expect(afterUpgrade.first['duration_ms'], isNull);
+
+        // 4. Update row with real duration
+        await v1Db.update(
+          'attachments',
+          {'duration_ms': 45200},
+          where: 'id = ?',
+          whereArgs: ['att-v1'],
+        );
+        final updated = await v1Db.query(
+          'attachments',
+          where: 'id = ?',
+          whereArgs: ['att-v1'],
+        );
+        expect(updated.first['duration_ms'], equals(45200));
+
+        await v1Db.close();
+        await databaseFactory.deleteDatabase(testDbPath);
+      },
+    );
   });
 }

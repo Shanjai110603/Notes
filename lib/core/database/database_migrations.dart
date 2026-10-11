@@ -50,9 +50,18 @@ class DatabaseMigrations {
 
   static Future<void> _runMigrationStep(Database db, int targetVersion) async {
     switch (targetVersion) {
-      // Future schema migration steps will be handled here
+      case 2:
+        await _migrateToV2(db);
+        break;
       default:
         break;
     }
+  }
+
+  static Future<void> _migrateToV2(Database db) async {
+    // Add duration_ms column to attachments table for accurate voice memo durations
+    await db.execute(
+      'ALTER TABLE ${Tables.attachments} ADD COLUMN duration_ms INTEGER;',
+    );
   }
 }

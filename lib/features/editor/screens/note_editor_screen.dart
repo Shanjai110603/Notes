@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../app/theme/app_colors.dart';
+import '../../../core/notifications/notification_service.dart';
 import '../../../core/security/vault_service.dart';
 import '../../../core/storage/attachment_storage.dart';
 import '../../../core/utilities/date_formatter.dart';
@@ -54,7 +56,8 @@ class NoteEditorScreen extends StatefulWidget {
   State<NoteEditorScreen> createState() => _NoteEditorScreenState();
 }
 
-class _NoteEditorScreenState extends State<NoteEditorScreen> {
+class _NoteEditorScreenState extends State<NoteEditorScreen>
+    with WidgetsBindingObserver {
   final NotesRepository _notesRepo = NotesRepository();
   final FoldersRepository _foldersRepo = FoldersRepository();
   final TagsRepository _tagsRepo = TagsRepository();
@@ -69,6 +72,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   double? _lastPointerDownDx;
 
   late NoteModel _currentNote;
+  late bool _hasBeenPersisted;
+  Future<void>? _inFlightSave;
   SaveStatus _saveStatus = SaveStatus.saved;
   bool _isPreviewMode = false;
   bool _isDistractionFree = false;
@@ -88,19 +93,37 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   final TextEditingController _replaceController = TextEditingController();
   List<int> _findMatches = [];
   int _currentMatchIdx = 0;
+  bool _isExiting = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _autosaveDebouncer = Debouncer(delay: const Duration(milliseconds: 800));
+    _hasBeenPersisted = widget.initialNote != null;
 
     final note = widget.initialNote;
     if (note != null) {
-      // Decrypt if vault note
-      if (note.isVault &&
-          widget.vaultService != null &&
-          widget.vaultService!.isUnlocked) {
-        _currentNote = widget.vaultService!.decryptNote(note);
+      // Check if locked vault note
+      if (note.isVault) {
+        if (widget.vaultService == null || !widget.vaultService!.isUnlocked) {
+          _currentNote = note;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Cannot open locked vault note. Unlock vault first.',
+                  ),
+                  backgroundColor: Colors.red,
+                ),
+              );
+              Navigator.of(context).pop();
+            }
+          });
+        } else {
+          _currentNote = widget.vaultService!.decryptNote(note);
+        }
       } else {
         _currentNote = note;
       }
@@ -168,90 +191,126 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   Future<void> _loadFolders() async {
-    final list = await _foldersRepo.getFolders();
-    if (mounted) setState(() => _folders = list);
+    try {
+      final list = await _foldersRepo.getFolders();
+      if (mounted) setState(() => _folders = list);
+    } catch (_) {}
   }
 
   Future<void> _loadBacklinks() async {
-    final bl = await _notesRepo.getBacklinks(_currentNote.id);
-    final ol = await _notesRepo.getOutgoingLinks(_currentNote.id);
-    if (mounted) {
-      setState(() {
-        _backlinks = bl;
-        _outgoingLinks = ol;
-      });
+    try {
+      if (!mounted) return;
+      final bl = await _notesRepo.getBacklinks(_currentNote.id);
+      final ol = await _notesRepo.getOutgoingLinks(_currentNote.id);
+      if (mounted) {
+        setState(() {
+          _backlinks = bl;
+          _outgoingLinks = ol;
+        });
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _flushSave();
+    }
+  }
+
+  Future<void> _flushSave() async {
+    _autosaveDebouncer.cancel();
+    if (_inFlightSave != null) {
+      await _inFlightSave;
+    }
+    if (_saveStatus == SaveStatus.unsaved) {
+      await _persistChanges();
     }
   }
 
   Future<void> _persistChanges() async {
     if (!mounted) return;
-    setState(() => _saveStatus = SaveStatus.saving);
 
-    var title = _titleController.text.trim();
-    final content = _contentController.text;
-
-    // Empty note guard: if title, content, checklists, and attachments are all empty
-    final isEmpty =
-        title.isEmpty &&
-        content.trim().isEmpty &&
-        _currentNote.checklistItems.isEmpty &&
-        _currentNote.attachments.isEmpty;
-
-    if (isEmpty) {
-      // Clean up empty ghost note so blank records don't persist
-      final existing = await _notesRepo.getNoteById(_currentNote.id);
-      if (existing != null) {
-        await _notesRepo.permanentlyDeleteNote(_currentNote.id);
-      }
-      if (mounted) {
-        setState(() => _saveStatus = SaveStatus.saved);
-      }
-      return;
+    if (_inFlightSave != null) {
+      await _inFlightSave;
+      if (!mounted) return;
     }
 
-    // Auto title derivation: if title is empty, derive from first line of content
-    if (title.isEmpty && content.trim().isNotEmpty) {
-      final firstLine = content.trim().split(RegExp(r'\r?\n')).first.trim();
-      if (firstLine.isNotEmpty) {
-        final cleanLine = firstLine
-            .replaceFirst(RegExp(r'^(#+\s*|- \[[ xX]\]\s*|- |\* |> )'), '')
-            .trim();
-        if (cleanLine.isNotEmpty) {
-          title = cleanLine.length > 50
-              ? '${cleanLine.substring(0, 47)}...'
-              : cleanLine;
-        }
-      }
-    }
-
-    var effectiveContent = content;
-    if (_currentNote.isChecklist && _currentNote.checklistItems.isNotEmpty) {
-      final buffer = StringBuffer();
-      for (final item in _currentNote.checklistItems) {
-        buffer.writeln(
-          item.isCompleted ? '- [x] ${item.title}' : '- [ ] ${item.title}',
-        );
-      }
-      effectiveContent = buffer.toString().trim();
-    }
-
-    var toSave = _currentNote.copyWith(
-      title: title,
-      content: effectiveContent,
-      updatedAt: DateTime.now(),
-    );
-
-    // Encrypt if vault note
-    if (toSave.isVault &&
-        widget.vaultService != null &&
-        widget.vaultService!.isUnlocked) {
-      toSave = widget.vaultService!.encryptNote(toSave);
-    }
+    final completer = Completer<void>();
+    _inFlightSave = completer.future;
 
     try {
-      final existing = await _notesRepo.getNoteById(toSave.id);
-      if (existing == null) {
+      setState(() => _saveStatus = SaveStatus.saving);
+
+      var title = _titleController.text.trim();
+      final content = _contentController.text;
+
+      // Empty note guard: if title, content, checklists, and attachments are all empty
+      final isEmpty =
+          title.isEmpty &&
+          content.trim().isEmpty &&
+          _currentNote.checklistItems.isEmpty &&
+          _currentNote.attachments.isEmpty;
+
+      if (isEmpty) {
+        if (!_hasBeenPersisted) {
+          // Only discard a note that was never persisted
+          if (mounted) {
+            setState(() => _saveStatus = SaveStatus.saved);
+          }
+          return;
+        }
+        // If already persisted, do NOT delete it; update row to preserve user note identity
+      }
+
+      // Auto title derivation: if title is empty, derive from first line of content
+      if (title.isEmpty && content.trim().isNotEmpty) {
+        final firstLine = content.trim().split(RegExp(r'\r?\n')).first.trim();
+        if (firstLine.isNotEmpty) {
+          final cleanLine = firstLine
+              .replaceFirst(RegExp(r'^(#+\s*|- \[[ xX]\]\s*|- |\* |> )'), '')
+              .trim();
+          if (cleanLine.isNotEmpty) {
+            title = cleanLine.length > 50
+                ? '${cleanLine.substring(0, 47)}...'
+                : cleanLine;
+          }
+        }
+      }
+
+      var effectiveContent = content;
+      if (_currentNote.isChecklist && _currentNote.checklistItems.isNotEmpty) {
+        final buffer = StringBuffer();
+        for (final item in _currentNote.checklistItems) {
+          buffer.writeln(
+            item.isCompleted ? '- [x] ${item.title}' : '- [ ] ${item.title}',
+          );
+        }
+        effectiveContent = buffer.toString().trim();
+      }
+
+      var toSave = _currentNote.copyWith(
+        title: title,
+        content: effectiveContent,
+        updatedAt: DateTime.now(),
+      );
+
+      // Vault correctness: never save a vault note unless encrypted!
+      if (toSave.isVault) {
+        if (widget.vaultService == null || !widget.vaultService!.isUnlocked) {
+          // Keep draft in memory, block plaintext write!
+          if (mounted) {
+            setState(() => _saveStatus = SaveStatus.unsaved);
+          }
+          return;
+        }
+        toSave = widget.vaultService!.encryptNote(toSave);
+      }
+
+      if (!_hasBeenPersisted) {
         await _notesRepo.createNote(toSave);
+        _hasBeenPersisted = true;
       } else {
         await _notesRepo.updateNote(toSave);
       }
@@ -266,15 +325,99 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       if (mounted) {
         setState(() => _saveStatus = SaveStatus.unsaved);
       }
+    } finally {
+      completer.complete();
+      _inFlightSave = null;
     }
   }
 
+  Future<bool> _promptVaultUnlock() async {
+    final vs = widget.vaultService;
+    if (vs == null) return false;
+    final passCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Unlock Vault to Save'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Your vault is locked. Enter your passphrase to encrypt and save this note:',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: passCtrl,
+              obscureText: true,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'Vault Passphrase'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final success = await vs.unlock(passCtrl.text.trim());
+              if (ctx.mounted) Navigator.pop(ctx, success);
+            },
+            child: const Text('Unlock'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
   Future<void> _flushAndExit() async {
+    if (_isExiting) return;
     _autosaveDebouncer.cancel();
+    if (_inFlightSave != null) {
+      await _inFlightSave;
+    }
     if (_saveStatus == SaveStatus.unsaved) {
+      if (_currentNote.isVault &&
+          (widget.vaultService == null || !widget.vaultService!.isUnlocked)) {
+        final unlocked = await _promptVaultUnlock();
+        if (!unlocked) {
+          if (mounted) {
+            final discard = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Vault Locked'),
+                content: const Text(
+                  'Vault is locked. To prevent plaintext data leakage, changes cannot be saved without unlocking. Discard changes and exit?',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Keep Editing'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Discard & Exit'),
+                  ),
+                ],
+              ),
+            );
+            if (discard == true && mounted) {
+              _isExiting = true;
+              Navigator.of(context).pop();
+            }
+          }
+          return;
+        }
+      }
       await _persistChanges();
     }
+    if (_inFlightSave != null) {
+      await _inFlightSave;
+    }
     if (mounted) {
+      _isExiting = true;
       Navigator.of(context).pop();
     }
   }
@@ -1252,8 +1395,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         if (unlocked != true) return;
       }
 
+      await _notesRepo.cleanUpForVault(_currentNote.id);
       setState(() {
-        _currentNote = _currentNote.copyWith(isVault: true);
+        _currentNote = _currentNote.copyWith(isVault: true, attachments: []);
       });
       await _persistChanges();
       if (mounted) {
@@ -1307,13 +1451,15 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     if (result != null && mounted) {
       final file = result['file'] as File;
       final filename = result['filename'] as String;
-      final sec = result['durationSeconds'] as int;
+      final sec = (result['durationSeconds'] as int?) ?? 1;
+      final durationMs = result['durationMs'] as int?;
 
       final attachment = await _attachmentsRepo.addAttachment(
         noteId: _currentNote.id,
         filePath: file.path,
         filename: filename,
         mimeType: 'audio/m4a',
+        durationMs: durationMs,
       );
 
       setState(() {
@@ -1330,7 +1476,25 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   Future<void> _scheduleReminder() async {
+    final granted = await NotificationService.instance
+        .requestPermissionWithRationale(context: context);
+    if (!granted && mounted) {
+      final enabled = await NotificationService.instance
+          .areNotificationsEnabled();
+      if (mounted && !enabled) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Notifications are disabled in device settings. Reminders may not alert.',
+            ),
+            duration: Duration(seconds: 4),
+          ),
+        );
+      }
+    }
+
     final now = DateTime.now();
+    if (!mounted) return;
     final pickedDate = await showDatePicker(
       context: context,
       initialDate: now.add(const Duration(hours: 1)),
@@ -1354,9 +1518,26 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     );
 
     final remindersRepo = RemindersRepository();
-    await remindersRepo.createReminder(
+    final reminder = await remindersRepo.createReminder(
       noteId: _currentNote.id,
       reminderTime: scheduledDateTime,
+    );
+
+    final noteTitle = _currentNote.isVault
+        ? 'Vault Reminder'
+        : (_titleController.text.trim().isNotEmpty
+              ? _titleController.text.trim()
+              : 'Note Reminder');
+    final noteSnippet = _currentNote.isVault
+        ? 'You have a protected reminder.'
+        : (_contentController.text.trim().isNotEmpty
+              ? _contentController.text.trim()
+              : null);
+
+    await NotificationService.instance.scheduleReminder(
+      reminder: reminder,
+      noteTitle: noteTitle,
+      noteSnippet: noteSnippet,
     );
 
     if (mounted) {
@@ -1701,6 +1882,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _autosaveDebouncer.cancel();
     _titleController.dispose();
     _contentController.dispose();
@@ -1722,7 +1904,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     final charCount = MarkdownHelper.countCharacters(_contentController.text);
 
     return PopScope(
-      canPop: false,
+      canPop: _isExiting,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
         await _flushAndExit();

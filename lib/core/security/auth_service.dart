@@ -87,6 +87,9 @@ class AuthService {
     String reason = 'Authenticate to access Project Notes',
   }) async {
     try {
+      final isBio = await isBiometricEnabled();
+      if (!isBio) return false;
+
       final canAuth =
           await _localAuth.canCheckBiometrics ||
           await _localAuth.isDeviceSupported();

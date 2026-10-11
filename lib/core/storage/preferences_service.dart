@@ -18,6 +18,14 @@ class PreferencesService {
   bool _initialized = false;
   File? _file;
 
+  /// In-memory initialization for unit/widget tests.
+  void initForTest([Map<String, dynamic>? initialCache]) {
+    _cache = initialCache != null
+        ? Map<String, dynamic>.from(initialCache)
+        : {};
+    _initialized = true;
+  }
+
   Future<void> init() async {
     if (_initialized) return;
     try {

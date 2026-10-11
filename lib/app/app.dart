@@ -63,6 +63,7 @@ class _ProjectNotesAppState extends State<ProjectNotesApp>
       }
 
       if (appLockEnabled) {
+        widget.vaultService.lockVault();
         // Try prompt biometric auth automatically on cold start
         _attemptBiometricAuth();
       }
@@ -112,6 +113,7 @@ class _ProjectNotesAppState extends State<ProjectNotesApp>
           setState(() {
             _isLocked = true;
           });
+          widget.vaultService.lockVault();
           _attemptBiometricAuth();
         }
       });
@@ -141,15 +143,34 @@ class _ProjectNotesAppState extends State<ProjectNotesApp>
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: _themeMode,
-      home: _isCheckingLock
-          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-          : _isLocked
-          ? _buildLockScreen()
-          : HomeScreen(
-              onThemeChanged: _onThemeChanged,
-              vaultService: widget.vaultService,
-              authService: widget.authService,
-            ),
+      home: HomeScreen(
+        onThemeChanged: _onThemeChanged,
+        vaultService: widget.vaultService,
+        authService: widget.authService,
+      ),
+      builder: (context, child) {
+        return Stack(
+          children: [
+            ?child,
+            if (_isCheckingLock)
+              const Positioned.fill(
+                child: Scaffold(
+                  body: Center(child: CircularProgressIndicator()),
+                ),
+              )
+            else if (_isLocked)
+              Positioned.fill(
+                child: Overlay(
+                  initialEntries: [
+                    OverlayEntry(
+                      builder: (overlayContext) => _buildLockScreen(),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
