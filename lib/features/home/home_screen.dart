@@ -104,14 +104,30 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadData();
+    SecurityService.addActionListener(_onDynamicAction);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _handleHomeShortcut();
     });
   }
 
+  @override
+  void dispose() {
+    SecurityService.removeActionListener(_onDynamicAction);
+    super.dispose();
+  }
+
+  void _onDynamicAction(String action) {
+    if (!mounted) return;
+    _dispatchAction(action);
+  }
+
   Future<void> _handleHomeShortcut() async {
     final action = await SecurityService.getInitialAction();
     if (!mounted || action == null) return;
+    _dispatchAction(action);
+  }
+
+  void _dispatchAction(String action) {
     if (action == 'new_note') {
       _openEditor();
     } else if (action == 'new_checklist') {

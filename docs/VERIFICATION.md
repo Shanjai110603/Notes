@@ -175,3 +175,68 @@ No issues found! (ran in 5.4s)
 - Physical notification trigger inspection on Android 13/14 for runtime permission prompt and banner.
 - Physical device biometric prompt behavior under lock overlay.
 
+---
+
+## Phase 2: Security Hardening & Android Home Screen Widgets
+
+**Date:** 2026-10-12  
+**Environment:** Flutter 3.38.7, Dart 3.10.7, Android Gradle Plugin / Kotlin, Windows (Host)  
+**Target Platform:** Android (Offline-First)
+
+### 1. Fixes & Implementations Executed
+- **Cryptographic Security Hardening:**
+  - Upgraded symmetric encryption from CBC mode to modern **AES-256-GCM** with authenticated 128-bit MAC tags and 96-bit unique nonces.
+  - Implemented constant-time comparison (`constantTimeEquals`) across MAC tags to neutralize side-channel timing attacks.
+  - Added isolate-based background key derivation (`deriveKeyAsync`) using PBKDF2-HMAC-SHA256 (100,000 iterations).
+  - Implemented envelope encryption: random 256-bit master keys wrapped with Key-Encryption-Keys (KEK).
+  - Maintained backward compatibility for existing legacy v1 ciphertext payloads.
+- **Android Home Screen Quick-Capture AppWidget:**
+  - Implemented native `QuickCaptureWidgetProvider` with `widget_quick_capture.xml` layout and dark frosted-glass card styling.
+  - Added 4 quick-action launch buttons: New Note, Checklist, Voice Memo, and Daily Note.
+  - Authored clean vector drawables: `ic_widget_note.xml`, `ic_widget_checklist.xml`, `ic_widget_mic.xml`, `ic_widget_daily.xml`.
+  - Configured `quick_capture_widget_info.xml` provider metadata and registered receiver in `AndroidManifest.xml`.
+  - Enhanced `MainActivity.kt` with dynamic `onNewIntent` forwarding to dispatch actions to Flutter whether launched from cold boot or background.
+  - Added dynamic action event listeners to `SecurityService` and hooked up responsive routing in `HomeScreen`.
+
+### 2. Verification Command Outputs
+
+#### A. `dart format .`
+```
+Formatted 70 files (0 changed) in 1.57 seconds.
+```
+*Result: Exit Code 0*
+
+#### B. `flutter analyze`
+```
+Analyzing Notes...                                              
+No issues found! (ran in 74.4s)
+```
+*Result: Exit Code 0*
+
+#### C. `flutter test`
+```
+00:10 +30: C:/Users/shanj/OneDrive/Desktop/Notes/test/backup_test.dart: BackupService Tests Creates AES-256 encrypted backup and enforces passphrase protection
+00:13 +31: C:/Users/shanj/OneDrive/Desktop/Notes/test/encryption_test.dart: EncryptionService Tests Throws on incorrect password/key with AES-256-GCM
+00:13 +32: C:/Users/shanj/OneDrive/Desktop/Notes/test/encryption_test.dart: EncryptionService Tests Throws on incorrect password/key with AES-256-GCM
+00:13 +33: C:/Users/shanj/OneDrive/Desktop/Notes/test/encryption_test.dart: EncryptionService Tests Detects ciphertext tampering in AES-256-GCM tag verification
+00:17 +34: C:/Users/shanj/OneDrive/Desktop/Notes/test/encryption_test.dart: EncryptionService Tests Seamlessly decrypts legacy v1 JSON payloads and detects tampering
+00:20 +35: C:/Users/shanj/OneDrive/Desktop/Notes/test/encryption_test.dart: EncryptionService Tests Wraps and unwraps 256-bit master key accurately
+00:20 +36: C:/Users/shanj/OneDrive/Desktop/Notes/test/encryption_test.dart: EncryptionService Tests Derives key in background isolate via deriveKeyAsync
+00:20 +37: C:/Users/shanj/OneDrive/Desktop/Notes/test/encryption_test.dart: EncryptionService Tests constantTimeEquals detects equality and timing differences
+00:21 +38: All tests passed!
+```
+*Result: Exit Code 0 (38/38 passed)*
+
+#### D. `flutter build apk --release`
+```
+Running Gradle task 'assembleRelease'...                          159.6s
+√ Built build\app\outputs\flutter-apk\app-release.apk (65.3MB)
+```
+*Result: Exit Code 0*
+
+### 3. Manual Verification Steps
+- Add the Quick Capture widget from Android launcher widget picker onto the home screen.
+- Verify tapping "Note", "List", "Voice", and "Daily" triggers each respective editor/recorder flow.
+- Test widget tap when the app is terminated vs when the app is already in memory.
+
+

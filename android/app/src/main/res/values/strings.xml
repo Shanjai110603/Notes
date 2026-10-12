@@ -9,4 +9,6 @@
     <string name="shortcut_new_audio_long">Record Voice Memo</string>
     <string name="shortcut_daily_note_short">Daily Log</string>
     <string name="shortcut_daily_note_long">Today\'s Daily Note</string>
+    <string name="widget_quick_capture_name">Quick Capture</string>
+    <string name="widget_quick_capture_description">Quickly create notes, checklists, and voice memos from your home screen.</string>
 </resources>

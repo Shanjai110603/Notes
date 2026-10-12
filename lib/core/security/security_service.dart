@@ -21,6 +21,9 @@ class SecurityService {
     }
   }
 
+  static final List<void Function(String)> _actionListeners = [];
+  static bool _handlerRegistered = false;
+
   /// Retrieves any shortcut action launched from the Android home screen launcher.
   static Future<String?> getInitialAction() async {
     try {
@@ -29,5 +32,28 @@ class SecurityService {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Adds a listener for actions triggered while the app is running in foreground/background.
+  static void addActionListener(void Function(String) listener) {
+    _actionListeners.add(listener);
+    if (!_handlerRegistered) {
+      _handlerRegistered = true;
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'onActionReceived') {
+          final action = call.arguments as String?;
+          if (action != null) {
+            for (final l in List.of(_actionListeners)) {
+              l(action);
+            }
+          }
+        }
+      });
+    }
+  }
+
+  /// Removes a previously registered action listener.
+  static void removeActionListener(void Function(String) listener) {
+    _actionListeners.remove(listener);
   }
 }
