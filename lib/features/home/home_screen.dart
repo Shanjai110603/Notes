@@ -6,10 +6,12 @@ import '../../app/theme/app_colors.dart';
 import '../../core/security/auth_service.dart';
 import '../../core/security/security_service.dart';
 import '../../core/security/vault_service.dart';
+import '../../core/services/widget_sync_service.dart';
 import '../../core/storage/preferences_service.dart';
 import '../../core/utilities/date_formatter.dart';
 import '../../core/widgets/empty_state.dart';
 import '../../core/widgets/note_card.dart';
+import '../../core/widgets/quick_scratchpad_sheet.dart';
 import '../../core/widgets/tag_chip.dart';
 import '../backlinks/graph_view_screen.dart';
 import '../backup/backup_restore_screen.dart';
@@ -116,18 +118,19 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  void _onDynamicAction(String action) {
+  void _onDynamicAction(String action, String? noteId) {
     if (!mounted) return;
-    _dispatchAction(action);
+    _dispatchAction(action, noteId);
   }
 
   Future<void> _handleHomeShortcut() async {
     final action = await SecurityService.getInitialAction();
     if (!mounted || action == null) return;
-    _dispatchAction(action);
+    final noteId = await SecurityService.getInitialNoteId();
+    _dispatchAction(action, noteId);
   }
 
-  void _dispatchAction(String action) {
+  Future<void> _dispatchAction(String action, [String? noteId]) async {
     if (action == 'new_note') {
       _openEditor();
     } else if (action == 'new_checklist') {
@@ -136,6 +139,11 @@ class _HomeScreenState extends State<HomeScreen> {
       _openVoiceRecorder();
     } else if (action == 'daily_note') {
       _openDailyNote();
+    } else if (action == 'open_note' && noteId != null && noteId.isNotEmpty) {
+      final note = await _notesRepo.getNoteById(noteId);
+      if (note != null && mounted) {
+        _openEditor(note);
+      }
     }
   }
 
@@ -159,6 +167,9 @@ class _HomeScreenState extends State<HomeScreen> {
         _isLoading = false;
       });
     }
+
+    // Keep home screen widgets refreshed with active notes
+    WidgetSyncService.sync(notes);
   }
 
   void _openEditor([NoteModel? note, bool isChecklist = false]) {
@@ -1113,19 +1124,30 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(24),
-        onTap: () => _openEditor(),
+        onTap: () {
+          QuickScratchpadSheet.show(
+            context,
+            folderId: _selectedFolderId,
+            onNoteSaved: _loadData,
+          );
+        },
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Row(
             children: [
               Expanded(
                 child: Text(
-                  'Capture a thought or idea...',
+                  'Quick scratchpad: capture idea...',
                   style: TextStyle(
                     color: theme.colorScheme.onSurfaceVariant.withAlpha(180),
                     fontSize: 14,
                   ),
                 ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.edit_outlined, size: 20),
+                tooltip: 'Full Editor',
+                onPressed: () => _openEditor(),
               ),
               IconButton(
                 icon: const Icon(Icons.check_box_outlined, size: 20),

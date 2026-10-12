@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_single_note_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="12dp"
+    android:background="@drawable/widget_background">
+
+    <!-- Header: Pin icon + Note Title + Date -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingBottom="6dp">
+
+        <ImageView
+            android:id="@+id/widget_single_note_icon"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:src="@drawable/ic_widget_pin"
+            android:contentDescription="Pinned Note" />
+
+        <TextView
+            android:id="@+id/widget_single_note_title"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:text="My Pinned Note"
+            android:textColor="#FFFFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp" />
+
+        <TextView
+            android:id="@+id/widget_single_note_date"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Today"
+            android:textColor="#88FFFFFF"
+            android:textSize="10sp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#22FFFFFF"
+        android:layout_marginBottom="6dp" />
+
+    <!-- Body snippet -->
+    <TextView
+        android:id="@+id/widget_single_note_body"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:text="Tap to open and edit this note directly inside Project Notes."
+        android:textColor="#CCFFFFFF"
+        android:textSize="12sp"
+        android:lineSpacingExtra="2dp"
+        android:ellipsize="end" />
+
+    <!-- Footer note status -->
+    <TextView
+        android:id="@+id/widget_single_note_footer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Project Notes • Offline"
+        android:textColor="#66FFFFFF"
+        android:textSize="9sp"
+        android:paddingTop="4dp" />
+</LinearLayout>

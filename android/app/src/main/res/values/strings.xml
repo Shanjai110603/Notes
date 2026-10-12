@@ -11,4 +11,8 @@
     <string name="shortcut_daily_note_long">Today\'s Daily Note</string>
     <string name="widget_quick_capture_name">Quick Capture</string>
     <string name="widget_quick_capture_description">Quickly create notes, checklists, and voice memos from your home screen.</string>
+    <string name="widget_single_note_name">Sticky Note</string>
+    <string name="widget_single_note_description">Keep a pinned note or quick thought directly on your home screen.</string>
+    <string name="widget_recent_notes_name">Recent Notes</string>
+    <string name="widget_recent_notes_description">Quick access to your recent notes and ideas right from the launcher.</string>
 </resources>

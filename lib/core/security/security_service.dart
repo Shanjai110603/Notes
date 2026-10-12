@@ -21,7 +21,8 @@ class SecurityService {
     }
   }
 
-  static final List<void Function(String)> _actionListeners = [];
+  static final List<void Function(String action, String? noteId)>
+  _actionListeners = [];
   static bool _handlerRegistered = false;
 
   /// Retrieves any shortcut action launched from the Android home screen launcher.
@@ -34,17 +35,46 @@ class SecurityService {
     }
   }
 
+  /// Retrieves any targeted note ID passed via widget or shortcut intents.
+  static Future<String?> getInitialNoteId() async {
+    try {
+      final result = await _channel.invokeMethod<String>('getInitialNoteId');
+      return result;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Pushes updated note summaries to native Android home screen widgets.
+  static Future<void> updateWidgetData(String notesJson) async {
+    try {
+      await _channel.invokeMethod('updateWidgetData', {'notesJson': notesJson});
+    } catch (_) {
+      // Safe fallback on platforms/tests without widget bridge
+    }
+  }
+
   /// Adds a listener for actions triggered while the app is running in foreground/background.
-  static void addActionListener(void Function(String) listener) {
+  static void addActionListener(
+    void Function(String action, String? noteId) listener,
+  ) {
     _actionListeners.add(listener);
     if (!_handlerRegistered) {
       _handlerRegistered = true;
       _channel.setMethodCallHandler((call) async {
         if (call.method == 'onActionReceived') {
-          final action = call.arguments as String?;
+          final args = call.arguments;
+          String? action;
+          String? noteId;
+          if (args is Map) {
+            action = args['action'] as String?;
+            noteId = args['noteId'] as String?;
+          } else if (args is String) {
+            action = args;
+          }
           if (action != null) {
             for (final l in List.of(_actionListeners)) {
-              l(action);
+              l(action, noteId);
             }
           }
         }
@@ -53,7 +83,9 @@ class SecurityService {
   }
 
   /// Removes a previously registered action listener.
-  static void removeActionListener(void Function(String) listener) {
+  static void removeActionListener(
+    void Function(String action, String? noteId) listener,
+  ) {
     _actionListeners.remove(listener);
   }
 }

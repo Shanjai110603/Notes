@@ -29,6 +29,7 @@ import '../../notes/repositories/tags_repository.dart';
 import '../widgets/checklist_editor_view.dart';
 import '../widgets/document_outline_sheet.dart';
 import '../widgets/editor_toolbar.dart';
+import '../widgets/note_stats_sheet.dart';
 import '../widgets/revisions_dialog.dart';
 import '../widgets/voice_recorder_dialog.dart';
 import '../widgets/waveform_audio_player_dialog.dart';
@@ -2017,6 +2018,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
                         case 'outline':
                           _showDocumentOutline();
                           break;
+                        case 'stats':
+                          NoteStatsSheet.show(
+                            context,
+                            note: _currentNote,
+                            content: _contentController.text,
+                          );
+                          break;
                         case 'find_replace':
                           _toggleFindReplace();
                           break;
@@ -2105,6 +2113,16 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
                             Icon(Icons.toc_rounded, size: 18),
                             SizedBox(width: 8),
                             Text('Document Outline'),
+                          ],
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: 'stats',
+                        child: Row(
+                          children: [
+                            Icon(Icons.analytics_outlined, size: 18),
+                            SizedBox(width: 8),
+                            Text('Stats & Reading Time'),
                           ],
                         ),
                       ),

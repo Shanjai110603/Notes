@@ -62,6 +62,32 @@
                 android:resource="@xml/quick_capture_widget_info" />
         </receiver>
 
+        <!-- Sticky Note / Single Note AppWidget Provider -->
+        <receiver
+            android:name=".SingleNoteWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_single_note_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/single_note_widget_info" />
+        </receiver>
+
+        <!-- Recent Notes AppWidget Provider -->
+        <receiver
+            android:name=".RecentNotesWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_recent_notes_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/recent_notes_widget_info" />
+        </receiver>
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_recent_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="10dp"
+    android:background="@drawable/widget_background">
+
+    <!-- Header: Title + Add Button -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingBottom="8dp">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:text="Recent Notes"
+            android:textColor="#FFFFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:paddingStart="4dp" />
+
+        <LinearLayout
+            android:id="@+id/widget_recent_btn_add"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:gravity="center"
+            android:background="?android:attr/selectableItemBackgroundBorderless">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:src="@drawable/ic_widget_add"
+                android:contentDescription="New Note" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Empty state placeholder -->
+    <TextView
+        android:id="@+id/widget_recent_empty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone"
+        android:text="No notes yet. Tap + to create one."
+        android:textColor="#88FFFFFF"
+        android:textSize="12sp"
+        android:gravity="center"
+        android:padding="20dp" />
+
+    <!-- Recent Note Item 1 -->
+    <LinearLayout
+        android:id="@+id/widget_recent_item_1"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="8dp"
+        android:layout_marginBottom="6dp"
+        android:background="@drawable/widget_item_background">
+
+        <TextView
+            android:id="@+id/widget_recent_title_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Note 1"
+            android:textColor="#FFFFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/widget_recent_preview_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Preview of note content..."
+            android:textColor="#99FFFFFF"
+            android:textSize="11sp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:paddingTop="2dp" />
+    </LinearLayout>
+
+    <!-- Recent Note Item 2 -->
+    <LinearLayout
+        android:id="@+id/widget_recent_item_2"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="8dp"
+        android:layout_marginBottom="6dp"
+        android:background="@drawable/widget_item_background">
+
+        <TextView
+            android:id="@+id/widget_recent_title_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Note 2"
+            android:textColor="#FFFFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/widget_recent_preview_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Preview of note content..."
+            android:textColor="#99FFFFFF"
+            android:textSize="11sp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:paddingTop="2dp" />
+    </LinearLayout>
+
+    <!-- Recent Note Item 3 -->
+    <LinearLayout
+        android:id="@+id/widget_recent_item_3"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="8dp"
+        android:background="@drawable/widget_item_background">
+
+        <TextView
+            android:id="@+id/widget_recent_title_3"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Note 3"
+            android:textColor="#FFFFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/widget_recent_preview_3"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Preview of note content..."
+            android:textColor="#99FFFFFF"
+            android:textSize="11sp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:paddingTop="2dp" />
+    </LinearLayout>
+
+</LinearLayout>
